@@ -1,0 +1,17 @@
+{
+  "name": "Sementinhas da Palavra",
+  "short_name": "Sementinhas",
+  "description": "Cards da Bíblia para crianças, com Jesus no centro.",
+  "lang": "pt-BR",
+  "start_url": "./#/",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFF7E6",
+  "theme_color": "#FFC531",
+  "icons": [
+    { "src": "img/ui/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "img/ui/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "img/ui/icon-512-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
