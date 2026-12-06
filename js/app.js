@@ -13,13 +13,60 @@
   const numCard = (k) => String(CARDS.filter((c) => c.m === k.m).indexOf(k) + 1).padStart(2, '0');
 
   /* ---------------- voz ---------------- */
+  /* Narração gravada (data/audio.js + pasta audio/) com a voz do celular como reserva.
+     falar() aceita um texto ou uma lista de partes: se todas as partes têm áudio gravado, toca as gravações;
+     senão, a voz do celular lê tudo junto. */
   const Voz = {
-    vozes: [],
+    vozes: [], el: null, vez: 0, _fim: null, urls: new Map(),
     init() {
+      if ('Audio' in window) {
+        this.el = new Audio(); this.el.preload = 'auto';
+        // iPhone: o primeiro play precisa vir de um toque; depois o mesmo player toca sozinho
+        const liberar = () => {
+          document.removeEventListener('pointerdown', liberar, true); document.removeEventListener('touchend', liberar, true);
+          try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { /* */ }
+          const cod = this.gravada('Isso!'); if (!cod || this.el.src) return;
+          const v = this.vez; this.el.muted = true; this.el.src = `audio/${cod}.mp3`;
+          const p = this.el.play();
+          const volta = () => { if (v === this.vez && this.el.muted) { try { this.el.pause(); } catch (e) { /* */ } } this.el.muted = false; };
+          if (p && p.then) p.then(volta, volta); else volta();
+        };
+        document.addEventListener('pointerdown', liberar, true); document.addEventListener('touchend', liberar, true);
+      }
       if (!('speechSynthesis' in window)) return;
       const carregar = () => { this.vozes = speechSynthesis.getVoices().filter((v) => /^pt/i.test(v.lang)); };
       carregar();
       speechSynthesis.onvoiceschanged = carregar;
+    },
+    gravada(t) {
+      const A = window.AUDIO;
+      if (!A || S().perfil.narracao === false) return null;
+      return A[String(t || '').trim()] || null;
+    },
+    async url(cod) {
+      if (this.urls.has(cod)) return this.urls.get(cod);
+      const r = await fetch(`audio/${cod}.mp3`); if (!r.ok) throw new Error('sem áudio');
+      const u = URL.createObjectURL(await r.blob());
+      if (this.urls.size > 60) { const [k, v] = this.urls.entries().next().value; URL.revokeObjectURL(v); this.urls.delete(k); }
+      this.urls.set(cod, u); return u;
+    },
+    adiantar(lista) { (lista || []).forEach((t) => { const c = this.gravada(t); if (c) this.url(c).catch(() => {}); }); },
+    async tocar(cods, opt) {
+      const meu = this.vez, el = this.el;
+      const vel = Math.min(1.5, Math.max(0.6, (opt.vel || S().perfil.vel || 0.9) / 0.9));
+      for (const c of cods) {
+        if (meu !== this.vez) return;
+        let src; try { src = await this.url(c); } catch (e) { return; }
+        if (meu !== this.vez) return;
+        await new Promise((ok) => {
+          let feito = false, tm = null;
+          const fim = () => { if (feito) return; feito = true; clearTimeout(tm); el.onended = el.onerror = null; if (this._fim === fim) this._fim = null; ok(); };
+          this._fim = fim; el.onended = fim; el.onerror = fim;
+          tm = setTimeout(fim, 20000);
+          el.muted = false; el.src = src; el.defaultPlaybackRate = vel; el.playbackRate = vel;
+          const p = el.play(); if (p && p.catch) p.catch(fim);
+        });
+      }
     },
     escolher() {
       const pref = S().perfil.vozNome;
@@ -37,9 +84,14 @@
     },
     falar(txt, opt) {
       opt = opt || {};
+      const partes = (Array.isArray(txt) ? txt : [txt]).map((t) => String(t || '').trim()).filter(Boolean);
+      this.parar();
+      if (!S().perfil.voz || !partes.length) return Promise.resolve();
+      const cods = partes.map((t) => this.gravada(t));
+      if (this.el && cods.every(Boolean)) return this.tocar(cods, opt);
+      txt = partes.join(' ');
       return new Promise((res) => {
-        if (!S().perfil.voz || !('speechSynthesis' in window) || !txt) return res();
-        try { speechSynthesis.cancel(); } catch (e) { /* */ }
+        if (!('speechSynthesis' in window)) return res();
         const u = new SpeechSynthesisUtterance(this.preparar(txt));
         const v = this.escolher(); if (v) u.voice = v;
         u.lang = 'pt-BR'; u.rate = (opt.vel || S().perfil.vel || 0.9); u.pitch = 1.12;
@@ -49,7 +101,12 @@
         speechSynthesis.speak(u);
       });
     },
-    parar() { try { speechSynthesis.cancel(); } catch (e) { /* */ } }
+    parar() {
+      this.vez++;
+      try { speechSynthesis.cancel(); } catch (e) { /* */ }
+      if (this.el) { try { this.el.pause(); } catch (e) { /* */ } }
+      if (this._fim) this._fim();
+    }
   };
 
   /* ---------------- sons ---------------- */
@@ -274,6 +331,7 @@
         <div id="acoes" style="margin-top:16px">
           <button class="btn azul" data-act="revelar">👀 Mostrar resposta</button>
         </div>`;
+      Voz.adiantar([k.q, k.a]);
       if (S().perfil.voz) setTimeout(() => Voz.falar(k.q), 350);
     }
     function revelar() {
@@ -308,7 +366,7 @@
       Som.festa(); confete(40);
       const nome = S().perfil.nome;
       const msg = placar[2] + placar[3] >= placar[0] + placar[1] ? 'Você está guardando a Palavra no coração!' : 'Cada repetição é uma sementinha plantada!';
-      Voz.falar(`Parabéns${nome ? ', ' + nome : ''}! ${msg}`);
+      Voz.falar(Voz.gravada(msg) ? ['Parabéns!', msg] : `Parabéns${nome ? ', ' + nome : ''}! ${msg}`);
       $app.innerHTML = `
         <div class="festa">
           <div class="grande pulando">🏆</div>
@@ -332,7 +390,7 @@
       if (a.dataset.g !== undefined) return avaliar(Number(a.dataset.g));
       const act = a.dataset.act;
       if (act === 'revelar') revelar();
-      else if (act === 'ouvir') { const k = fila[pos]; Voz.falar(revelado ? k.q + '. ' + k.a : k.q); }
+      else if (act === 'ouvir') { const k = fila[pos]; Voz.falar(revelado ? [k.q, k.a] : k.q); }
       else if (act === 'sair') location.hash = '#/';
     };
     desenhar();
@@ -381,6 +439,7 @@
       const pausa = async () => { while (pausado && vivo()) await espera(200); };
       while (vivo() && i < lista.length) {
         const k = lista[i];
+        Voz.adiantar([k.q, k.a].concat(lista[i + 1] ? [lista[i + 1].q, lista[i + 1].a] : []));
         $palco.style.setProperty('--cor', MOD[k.m].cor);
         document.getElementById('cont').textContent = `${i + 1} / ${lista.length}`;
         $tela.innerHTML = `<div class="card-area entrar" style="height:100%;display:flex">${cardHTML(k, { oculta: false, ouvir: false, classe: '' })}</div>`;
@@ -460,7 +519,7 @@
         btn.classList.add('certa'); Som.certo(); confete(16);
         SRS.registrarJogo(k.id, tentativa === 0);
         if (tentativa === 0) acertos++;
-        await Voz.falar('Isso! ' + k.a);
+        await Voz.falar(['Isso!', k.a]);
         r++;
         if (r >= rodada.length) fim(); else desenhar();
       } else {
@@ -539,7 +598,7 @@
         </div>`;
     }
     $app.onclick = (e) => {
-      if (e.target.closest('[data-act="ouvir"]')) return Voz.falar(mostrar ? k.q + '. ' + k.a : k.q);
+      if (e.target.closest('[data-act="ouvir"]')) return Voz.falar(mostrar ? [k.q, k.a] : k.q);
       if (e.target.closest('.card')) { mostrar = !mostrar; Som.virar(); desenhar(); if (mostrar) Voz.falar(k.a); }
     };
     desenhar();
@@ -644,11 +703,12 @@
       </div>
       <div class="bloco">
         <label class="toggle"><span>🔊 Voz lendo os cards</span><input type="checkbox" id="voz" ${P.voz ? 'checked' : ''}></label>
+        <label class="toggle"><span>🎙️ Voz gravada (mais natural)<small style="display:block;font-weight:600;color:var(--tinta-2);font-size:.8em">Desligada, usa a voz do celular</small></span><input type="checkbox" id="narracao" ${P.narracao !== false ? 'checked' : ''}></label>
         <label class="toggle"><span>🗣️ "Repita comigo" no Assistir</span><input type="checkbox" id="repita" ${P.repita ? 'checked' : ''}></label>
         <label class="toggle"><span>🎵 Sons de comemoração</span><input type="checkbox" id="sons" ${P.sons ? 'checked' : ''}></label>
         <div class="campo" style="margin-top:12px"><label for="vel">Velocidade da voz</label>
           <select id="vel">${[[0.7, 'Bem devagar'], [0.8, 'Devagar'], [0.9, 'Normal'], [1, 'Rápida']].map(([v, n]) => `<option value="${v}" ${Number(P.vel) === v ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
-        ${vozes.length > 1 ? `<div class="campo"><label for="vozNome">Voz</label><select id="vozNome"><option value="">Automática</option>${vozes.map((v) => `<option ${P.vozNome === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>` : ''}
+        ${vozes.length > 1 ? `<div class="campo"><label for="vozNome">Voz do celular (reserva)</label><select id="vozNome"><option value="">Automática</option>${vozes.map((v) => `<option ${P.vozNome === v.name ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>` : ''}
         <button class="btn branco pequeno" data-act="testar">🔊 Testar a voz</button>
       </div>
       <div class="bloco">
@@ -657,15 +717,15 @@
         <div style="display:grid;gap:12px">
           <button class="btn azul pequeno" data-act="exportar">📤 Exportar progresso</button>
           <label class="btn branco pequeno" for="arqImport">📥 Importar progresso</label><input type="file" id="arqImport" accept=".json,application/json" hidden>
-          <button class="btn branco pequeno" data-act="offline">⬇️ Baixar todas as figuras (usar sem internet)</button>
+          <button class="btn branco pequeno" data-act="offline">⬇️ Baixar figuras e vozes (usar sem internet)</button>
           <button class="btn pequeno" style="background:#fff;color:var(--vermelho);box-shadow:0 6px 0 #F3C4C4" data-act="zerar">🗑️ Zerar progresso</button>
         </div>
       </div>
-      <p class="sub" style="text-align:center">Sementinhas da Palavra · ${CARDS.length} cards · versão 1.0</p>`;
+      <p class="sub" style="text-align:center">Sementinhas da Palavra · ${CARDS.length} cards · versão 1.1</p>`;
     const limites = { novosDia: [0, 8], maxRev: [3, 30], opcoes: [2, 4], pausa: [1, 8] };
     $app.querySelector('#nome').addEventListener('change', (e) => { P.nome = e.target.value.trim(); SRS.salvar(); toast('Nome salvo ✅'); });
     $app.querySelector('#idade').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; SRS.definirIdade(b.dataset.idade); toast('Ajustado para ' + b.dataset.idade + ' anos'); ajustes(); });
-    ['voz', 'repita', 'sons'].forEach((id) => $app.querySelector('#' + id).addEventListener('change', (e) => { P[id] = e.target.checked; SRS.salvar(); }));
+    ['voz', 'narracao', 'repita', 'sons'].forEach((id) => $app.querySelector('#' + id).addEventListener('change', (e) => { P[id] = e.target.checked; SRS.salvar(); }));
     $app.querySelector('#vel').addEventListener('change', (e) => { P.vel = Number(e.target.value); SRS.salvar(); });
     const vn = $app.querySelector('#vozNome'); if (vn) vn.addEventListener('change', (e) => { P.vozNome = e.target.value; SRS.salvar(); });
     $app.querySelector('#arqImport').addEventListener('change', async (e) => {
@@ -682,7 +742,7 @@
       }
       const a = e.target.closest('[data-act]'); if (!a) return;
       const act = a.dataset.act;
-      if (act === 'testar') Voz.falar('Quem é Jesus? O Filho de Deus!');
+      if (act === 'testar') Voz.falar(['Quem é Jesus?', 'O Filho de Deus!']);
       else if (act === 'exportar') {
         const txt = SRS.exportar();
         const nomeArq = `sementinhas-progresso-${SRS.hoje()}.json`;
@@ -696,8 +756,12 @@
         a.disabled = true; let n = 0;
         try {
           const cache = await caches.open('sementinhas-img-v1');
-          for (const k of CARDS) { try { const r = await fetch(img(k.id)); if (r.ok) await cache.put(img(k.id), r); } catch (err) { /* */ } n++; a.textContent = `⬇️ Baixando ${n}/${CARDS.length}...`; }
-          toast('Pronto! Funciona sem internet ✅'); a.textContent = '✅ Figuras salvas no aparelho';
+          const arqs = CARDS.map((k) => img(k.id)).concat([...new Set(Object.values(window.AUDIO || {}))].map((c) => `audio/${c}.mp3`));
+          for (const u of arqs) {
+            try { if (!(await cache.match(u))) { const r = await fetch(u); if (r.ok) await cache.put(u, r); } } catch (err) { /* */ }
+            n++; if (n % 5 === 0 || n === arqs.length) a.textContent = `⬇️ Baixando ${Math.round(n / arqs.length * 100)}%...`;
+          }
+          toast('Pronto! Funciona sem internet ✅'); a.textContent = '✅ Figuras e vozes salvas no aparelho';
         } catch (err) { toast('Não foi possível baixar agora'); a.disabled = false; }
       } else if (act === 'zerar') {
         if (confirm('Apagar todo o progresso deste aparelho? Isso não pode ser desfeito. (Dica: exporte antes.)')) { SRS.zerar(); toast('Progresso zerado'); location.hash = '#/'; }

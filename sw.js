@@ -1,9 +1,9 @@
 /* Sementinhas da Palavra — service worker (funciona sem internet) */
-const VERSAO = 'sementinhas-v1';
+const VERSAO = 'sementinhas-v2';
 const IMG = 'sementinhas-img-v1';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
-  'css/app.css?v=1', 'data/cards.js?v=1', 'data/guia.js?v=1', 'js/srs.js?v=1', 'js/app.js?v=1',
+  'css/app.css?v=2', 'data/cards.js?v=2', 'data/guia.js?v=2', 'data/audio.js?v=2', 'js/srs.js?v=2', 'js/app.js?v=2',
   'fonts/fredoka-latin-500-normal.woff2', 'fonts/fredoka-latin-600-normal.woff2', 'fonts/fredoka-latin-700-normal.woff2',
   'fonts/nunito-latin-600-normal.woff2', 'fonts/nunito-latin-700-normal.woff2', 'fonts/nunito-latin-800-normal.woff2',
   'img/ui/icon-192.png', 'img/ui/icon-180.png'
@@ -27,11 +27,11 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
 
-  // Figuras e PDFs: do cache primeiro (guardadas conforme aparecem)
-  if (/\/img\/cards\/|\/docs\//.test(url.pathname)) {
+  // Figuras, vozes e PDFs: do cache primeiro (guardados conforme aparecem)
+  if (/\/img\/cards\/|\/audio\/|\/docs\//.test(url.pathname)) {
     e.respondWith(
       caches.open(IMG).then((c) => c.match(req).then((hit) => hit || fetch(req).then((r) => {
-        if (r.ok && /\/img\//.test(url.pathname)) c.put(req, r.clone());
+        if (r.ok && r.status === 200 && /\/img\/|\/audio\//.test(url.pathname)) c.put(req, r.clone());
         return r;
       })))
     );
